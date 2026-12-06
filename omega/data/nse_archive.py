@@ -32,8 +32,10 @@ def bhavcopy_urls(day: pd.Timestamp) -> list[str]:
     d = pd.Timestamp(day)
     udiff = f"https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
     mon = d.strftime("%b").upper()
-    legacy = f"https://archives.nseindia.com/content/historical/EQUITIES/{d:%Y}/{mon}/cm{d:%d}{mon}{d:%Y}bhav.csv.zip"
-    return [udiff, legacy] if d >= UDIFF_START else [legacy, udiff]
+    path = f"content/historical/EQUITIES/{d:%Y}/{mon}/cm{d:%d}{mon}{d:%Y}bhav.csv.zip"
+    # Verified 2026-12: nsearchives serves the legacy path for 2015+; archives refuses (403) 2015 files.
+    legacy = [f"https://nsearchives.nseindia.com/{path}", f"https://archives.nseindia.com/{path}"]
+    return [udiff, *legacy] if d >= UDIFF_START else [*legacy, udiff]
 
 
 def default_fetch(url: str, timeout: float = 30.0) -> bytes | None:
@@ -56,7 +58,7 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
     cache.mkdir(parents=True, exist_ok=True)
     hol_path = cache / "no_file_days.json"
     no_file = set(json.loads(hol_path.read_text())) if hol_path.exists() else set()
-    stats = {"fetched": 0, "cached": 0, "no_file": 0, "requests": 0}
+    stats = {"fetched": 0, "cached": 0, "no_file": 0, "requests": 0, "forbidden": 0}
     last = None
     for d in pd.bdate_range(start, end):
         key = f"{d:%Y-%m-%d}"
@@ -67,7 +69,7 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
         if key in no_file:
             stats["no_file"] += 1
             continue
-        data = None
+        data, forbidden = None, False
         for url in bhavcopy_urls(d):
             if last is not None:
                 wait = min_interval - (time.monotonic() - last)
@@ -75,9 +77,17 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
                     sleep(wait)
             last = time.monotonic()
             stats["requests"] += 1
-            data = fetch(url)
+            try:
+                data = fetch(url)
+            except urllib.error.HTTPError as e:
+                if e.code != 403:
+                    raise
+                forbidden, data = True, None  # refused by this host: try the next address
             if data is not None:
                 break
+        if data is None and forbidden:
+            stats["forbidden"] += 1  # NOT recorded as a holiday: retried on the next run
+            continue
         if data is None:
             no_file.add(key)
             stats["no_file"] += 1

@@ -62,7 +62,7 @@ def test_bhavcopy_downloader_caches_rate_limits_and_records_holidays(tmp_path):
 
     s1 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, min_interval=1.0,
                         sleep=sleeps.append)
-    assert s1 == {"fetched": 2, "cached": 0, "no_file": 1, "requests": 4}
+    assert s1 == {"fetched": 2, "cached": 0, "no_file": 1, "requests": 5, "forbidden": 0}
     assert sleeps and all(0 < w <= 1.0 for w in sleeps)  # rate limiter engaged between requests
     n = len(calls)
     s2 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, sleep=sleeps.append)
@@ -91,3 +91,16 @@ def test_isin_unification_bridges_renames_and_never_merges_reused_tickers():
     out = unify_symbols_by_isin(bars)
     assert set(out[out["isin"] == "INE1"].symbol) == {"NEWCO"}
     assert set(out[out["isin"] == "INE2"].symbol) == {"NEWCO~INE2"}
+
+
+def test_downloader_treats_403_as_try_next_and_never_as_holiday(tmp_path):
+    import urllib.error
+
+    from omega.data.nse_archive import download_range
+
+    def refuse(url):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
+
+    s = download_range("2025-01-01", "2025-01-01", tmp_path, fetch=refuse, sleep=lambda w: None)
+    assert s["forbidden"] == 1 and s["no_file"] == 0
+    assert (tmp_path / "no_file_days.json").read_text() == "[]"
