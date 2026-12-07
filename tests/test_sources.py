@@ -104,3 +104,33 @@ def test_downloader_treats_403_as_try_next_and_never_as_holiday(tmp_path):
     s = download_range("2025-01-01", "2025-01-01", tmp_path, fetch=refuse, sleep=lambda w: None)
     assert s["forbidden"] == 1 and s["no_file"] == 0
     assert (tmp_path / "no_file_days.json").read_text() == "[]"
+
+
+def test_default_fetch_retries_transient_errors(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from omega.data import nse_archive
+
+    calls = []
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"zipbytes"
+
+    def flaky(req, timeout):
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.URLError("connection reset")
+        return Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", flaky)
+    waits = []
+    assert nse_archive.default_fetch("https://x", sleep=waits.append) == b"zipbytes"
+    assert len(calls) == 3 and waits == [5.0, 10.0]

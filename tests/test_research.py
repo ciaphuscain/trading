@@ -63,11 +63,11 @@ def test_walk_forward_records_every_trial_and_stitches_oos():
 
 
 def test_promotion_gate_rejects_weak_evidence():
-    ev = {"years": 3.0, "dsr": 0.4, "sharpe_ci95": [-0.2, 1.1], "pbo": 0.6, "n_trades": 12, "max_drawdown": 0.4,
+    ev = {"years": 3.0, "dsr": 0.4, "sharpe_ci95": [-0.2, 1.1], "pbo": 0.6, "n_trades": 12, "n_decisions": 20, "max_drawdown": 0.4,
           "total_return": -0.01, "benchmark_total_return": 0.2, "n_trials_charged": 50}
     decision, reasons = promotion_gate(ev, GateConfig())
     assert decision == "REJECT" and len(reasons) == 7
-    strong = {"years": 4.0, "dsr": 0.99, "sharpe_ci95": [0.3, 1.5], "pbo": 0.1, "n_trades": 80, "max_drawdown": 0.2,
+    strong = {"years": 4.0, "dsr": 0.99, "sharpe_ci95": [0.3, 1.5], "pbo": 0.1, "n_trades": 80, "n_decisions": 150, "max_drawdown": 0.2,
               "total_return": 0.6, "benchmark_total_return": 0.3, "n_trials_charged": 50}
     assert promotion_gate(strong)[0] == "PROMOTE_TO_PAPER"
 
@@ -113,3 +113,13 @@ def test_sensitivity_table_covers_each_parameter_value():
     t = sensitivity_table(wf)
     assert set(t.param) == {"lookback", "skip"}  # top_n does not vary
     assert (t.n == 2).all()
+
+
+def test_gate_counts_position_decisions_not_closed_trades():
+    """ADR 0008: a low-turnover strategy with few CLOSED trades but enough decisions can pass."""
+    ev = {"years": 4.0, "dsr": 0.99, "sharpe_ci95": [0.3, 1.5], "pbo": 0.1, "n_trades": 12, "n_decisions": 40,
+          "max_drawdown": 0.2, "total_return": 0.6, "benchmark_total_return": 0.3, "n_trials_charged": 50}
+    assert promotion_gate(ev)[0] == "PROMOTE_TO_PAPER"
+    ev["n_decisions"] = 29
+    decision, reasons = promotion_gate(ev)
+    assert decision == "REJECT" and reasons == ["29 out-of-sample position decisions < 30"]

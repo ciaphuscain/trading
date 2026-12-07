@@ -46,9 +46,9 @@ Lessons:
   rejected. False negatives are the accepted price of avoiding E1-type false positives (ADR 0005).
 * The **"≥ 30 OOS trades" rule penalises low-turnover strategies** (M1 holds positions for months, so few
   trades close in each test window), which conflicts with the project's preference for low turnover.
-  **Open protocol question, to be decided before any real data is examined:** replace closed-trade count with
-  number of independent rebalance decisions, or extend OOS length. Not changed now, because changing a gate
-  after seeing its results is exactly the behaviour the protocol exists to prevent.
+  **Resolved by ADR 0008 (2026-12-07, before any real-data result):** the gate now counts
+  out-of-sample position decisions (fills) instead of closed trades. E1/E2 above used the old rule and were
+  deliberately not re-run.
 * The planted signal (strength 3) is unrealistically strong; it was chosen to verify detection, not realism.
 
 ## E2-pre — Bug found by E2 and fixed

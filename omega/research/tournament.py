@@ -64,14 +64,17 @@ def run_tournament(data: MarketData, *, cfg: BacktestConfig = BacktestConfig(), 
     rows, decisions = [], {}
     for name, wf in families.items():
         oos = wf.oos_returns
-        trades = 0
+        trades = decisions_n = 0
         for _, f in wf.folds.iterrows():
-            t = wf.runs[int(f.chosen)].trades
+            run = wf.runs[int(f.chosen)]
+            t, fl = run.trades, run.fills
             if len(t):
                 trades += int(((t.exit_date >= f.test_start) & (t.exit_date <= f.test_end)).sum())
+            if len(fl):
+                decisions_n += int(((fl.date >= f.test_start) & (fl.date <= f.test_end)).sum())
         var_sr = max(registry.var_trial_sr(name), 1.0 / max(len(oos) - 1, 1))
         ev = evidence_for(oos, n_trials=n_trials, var_trial_sr=var_sr, benchmark_returns=bh_r, n_trades=trades,
-                          pbo=wf.pbo.get("pbo", float("nan")), seed=seed)
+                          pbo=wf.pbo.get("pbo", float("nan")), seed=seed, n_decisions=decisions_n)
         ev["is_sharpe_mean"] = float(wf.folds.is_sharpe_ann.mean()) if len(wf.folds) else float("nan")
         ev["oos_sharpe_mean"] = float(wf.folds.oos_sharpe_ann.mean()) if len(wf.folds) else float("nan")
         ev["grid"] = wf.grid_stats
@@ -86,7 +89,7 @@ def run_tournament(data: MarketData, *, cfg: BacktestConfig = BacktestConfig(), 
                      "oos_profit_inr_on_5k": round(oos_inr, 2), "oos_sharpe": ev["sharpe_ann"],
                      "sharpe_ci_lo": ev["sharpe_ci95"][0], "sharpe_ci_hi": ev["sharpe_ci95"][1],
                      "is_sharpe_mean": ev["is_sharpe_mean"], "oos_sharpe_mean": ev["oos_sharpe_mean"],
-                     "dsr": ev["dsr"], "pbo": ev["pbo"], "max_dd": ev["max_drawdown"], "oos_trades": trades,
+                     "dsr": ev["dsr"], "pbo": ev["pbo"], "max_dd": ev["max_drawdown"], "oos_trades": trades, "oos_decisions": decisions_n,
                      "bench_return_same_period": float((1 + bh_r.reindex(oos.index).fillna(0)).prod() - 1)})
     base_rows = []
     for name, res in baselines.items():

@@ -156,13 +156,16 @@ def _clean(d: dict) -> dict:
 class GateConfig:
     min_dsr: float = 0.95
     max_pbo: float = 0.5
-    min_trades: int = 30
+    # Decided 2026-12-07, BEFORE any real-data result was seen (ADR 0008): evidence is counted as
+    # position decisions executed out of sample (entries, exits, resizes), not closed trades, so
+    # low-turnover strategies that hold for months are not rejected merely for holding.
+    min_decisions: int = 30
     max_drawdown: float = 0.35
     min_oos_years: float = 2.0
 
 
 def evidence_for(returns: pd.Series, *, n_trials: int, var_trial_sr: float, benchmark_returns: pd.Series | None,
-                 n_trades: int, pbo: float, seed: int = 0) -> dict:
+                 n_trades: int, pbo: float, seed: int = 0, n_decisions: int | None = None) -> dict:
     r = returns.dropna()
     eq = (1 + r).cumprod()
     sr_point, lo, hi = OF.stationary_bootstrap_ci(r.to_numpy(), n_boot=1000, seed=seed)
@@ -176,6 +179,7 @@ def evidence_for(returns: pd.Series, *, n_trials: int, var_trial_sr: float, benc
         "total_return": float(eq.iloc[-1] - 1) if len(eq) else 0.0,
         "max_drawdown": M.max_drawdown(eq) if len(eq) else 0.0,
         "n_trades": n_trades,
+        "n_decisions": n_trades if n_decisions is None else n_decisions,
         "pbo": pbo,
     }
     if benchmark_returns is not None:
@@ -198,8 +202,9 @@ def promotion_gate(ev: dict, gate: GateConfig = GateConfig()) -> tuple[str, list
         reasons.append(f"bootstrap 95% CI of Sharpe includes 0 (lower {lo:.2f})")
     if not (ev["pbo"] <= gate.max_pbo):
         reasons.append(f"PBO {ev['pbo']:.2f} > {gate.max_pbo}")
-    if ev["n_trades"] < gate.min_trades:
-        reasons.append(f"{ev['n_trades']} trades < {gate.min_trades}")
+    nd = ev.get("n_decisions", ev["n_trades"])
+    if nd < gate.min_decisions:
+        reasons.append(f"{nd} out-of-sample position decisions < {gate.min_decisions}")
     if ev["max_drawdown"] > gate.max_drawdown:
         reasons.append(f"max drawdown {ev['max_drawdown']:.0%} > {gate.max_drawdown:.0%}")
     if ev["total_return"] <= 0:

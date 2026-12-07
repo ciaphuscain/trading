@@ -38,17 +38,29 @@ def bhavcopy_urls(day: pd.Timestamp) -> list[str]:
     return [udiff, *legacy] if d >= UDIFF_START else [*legacy, udiff]
 
 
-def default_fetch(url: str, timeout: float = 30.0) -> bytes | None:
-    """HTTP GET; returns None for 404 (no file for that day). Other errors raise."""
+def default_fetch(url: str, timeout: float = 30.0, retries: int = 4, backoff: float = 5.0,
+                  sleep=time.sleep) -> bytes | None:
+    """HTTP GET; None for 404 (no file that day). 403 and other 4xx raise HTTPError at once.
+
+    Dropped connections, timeouts and 5xx are retried with exponential backoff (NSE's edge
+    servers intermittently reset connections); after ``retries`` attempts the error is raised.
+    """
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (OMEGA research; personal use)",
                                                "Accept": "*/*"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URLs
-            return resp.read()
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URLs
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code < 500 or attempt == retries:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+            if attempt == retries:
+                raise
+        sleep(backoff * 2**attempt)
+    return None
 
 
 def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, min_interval: float = 2.0,

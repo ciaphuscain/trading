@@ -35,7 +35,7 @@ profitability result.
 5. **Uncertainty.** Stationary-bootstrap 95% CI of the OOS Sharpe ratio (mean block 20 sessions).
 6. **Benchmarks.** Cash (C1) and buy-and-hold (BH) on identical data, costs and execution.
 7. **Promotion gate** (`promotion_gate`), all must pass: OOS ≥ 2 years; DSR ≥ 0.95; bootstrap CI lower
-   bound > 0; PBO ≤ 0.5; ≥ 30 OOS trades; max drawdown ≤ 35%; beats cash; beats buy-and-hold. Failure ⇒
+   bound > 0; PBO ≤ 0.5; ≥ 30 OOS position decisions (ADR 0008; was ≥ 30 closed trades); max drawdown ≤ 35%; beats cash; beats buy-and-hold. Failure ⇒
    **REJECT ⇒ hold cash/passive**. The gate is deliberately strict; with 1–2 positions and ~10 years of
    data, passing it is expected to be rare.
 8. **Purged CV / embargo**: not needed for the rule-based Tier-1 strategies (no fitted labels). Required
