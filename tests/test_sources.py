@@ -135,3 +135,24 @@ def test_default_fetch_retries_transient_errors(monkeypatch):
     waits = []
     assert nse_archive.default_fetch("https://x", sleep=waits.append) == b"zipbytes"
     assert len(calls) == 3 and waits == [5.0, 10.0]
+
+
+def test_index_files_download_and_approximate_tri(tmp_path):
+    from omega.data.nse_archive import build_benchmark, download_range
+
+    closes = {"20250102": 100.0, "20250103": 101.0}
+
+    def fake(url):
+        key = next((k for k in closes if f"{k[6:]}{k[4:6]}{k[:4]}" in url), None)
+        if key is None:
+            return None
+        d = f"{key[6:]}-{key[4:6]}-{key[:4]}"
+        return (f"Index Name,Index Date,Closing Index Value,Div Yield\n"
+                f"Nifty 50,{d},{closes[key]},2.52\nNifty Bank,{d},5,1\n").encode()
+
+    s = download_range("2025-01-02", "2025-01-04", tmp_path, fetch=fake, sleep=lambda w: None, kind="index")
+    assert s["fetched"] == 2 and s["no_file"] == 1
+    b = build_benchmark(tmp_path)
+    assert list(b.close) == [100.0, 101.0]
+    # 1% price return + 2.52%/252 = 0.01% dividend accrual
+    assert b.tri.iloc[1] / b.tri.iloc[0] - 1 == pytest.approx(0.0101)

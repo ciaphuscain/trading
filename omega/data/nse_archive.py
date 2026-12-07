@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import io
+import os
 import json
 import time
 import urllib.error
@@ -64,8 +65,10 @@ def default_fetch(url: str, timeout: float = 30.0, retries: int = 4, backoff: fl
 
 
 def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, min_interval: float = 2.0,
-                   sleep=time.sleep, include_weekends: bool = True) -> dict:
-    """Fetch every weekday's bhavcopy in [start, end] into ``cache_dir`` (skips cached days)."""
+                   sleep=time.sleep, include_weekends: bool = True, kind: str = "bhav") -> dict:
+    """Fetch every day's file of ``kind`` ("bhav" = equity bhavcopy, "index" = NSE index closes) in
+    [start, end] into ``cache_dir``; cached days and remembered no-file days are skipped."""
+    urls_for, fname, valid = _KINDS[kind]
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
     hol_path = cache / "no_file_days.json"
@@ -77,7 +80,7 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
     days = pd.date_range(start, end) if include_weekends else pd.bdate_range(start, end)
     for d in days:
         key = f"{d:%Y-%m-%d}"
-        target = cache / f"bhav_{d:%Y%m%d}.csv.zip"
+        target = cache / fname(d)
         if target.exists():
             stats["cached"] += 1
             continue
@@ -85,7 +88,7 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
             stats["no_file"] += 1
             continue
         data, forbidden = None, False
-        for url in bhavcopy_urls(d):
+        for url in urls_for(d):
             if last is not None:
                 wait = min_interval - (time.monotonic() - last)
                 if wait > 0:
@@ -107,14 +110,50 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
             no_file.add(key)
             stats["no_file"] += 1
             continue
-        if not zipfile.is_zipfile(io.BytesIO(data)):
-            raise ValueError(f"{key}: response is not a zip archive (blocked or changed endpoint?)")
-        tmp = target.with_suffix(".tmp")
+        if not valid(data):
+            raise ValueError(f"{key}: unexpected response for {kind} file (blocked or changed endpoint?)")
+        tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")  # unique: concurrent runs never collide
         tmp.write_bytes(data)
         tmp.replace(target)
         stats["fetched"] += 1
     hol_path.write_text(json.dumps(sorted(no_file)))
     return stats
+
+
+def index_urls(day: pd.Timestamp) -> list[str]:
+    """NSE daily all-index close file (verified 2026-12 for 2025 dates; older years UNVERIFIED)."""
+    return [f"https://nsearchives.nseindia.com/content/indices/ind_close_all_{pd.Timestamp(day):%d%m%Y}.csv"]
+
+
+_KINDS = {
+    "bhav": (bhavcopy_urls, lambda d: f"bhav_{d:%Y%m%d}.csv.zip", lambda b: zipfile.is_zipfile(io.BytesIO(b))),
+    "index": (index_urls, lambda d: f"ind_{d:%Y%m%d}.csv", lambda b: b.lstrip()[:10].lower().startswith(b"index name")),
+}
+
+
+def build_benchmark(cache_dir: str | Path, index: str = "Nifty 50") -> pd.DataFrame:
+    """Daily close and an APPROXIMATE total-return index for ``index`` from cached index files.
+
+    TRI_t = TRI_{t-1} * (close_t / close_{t-1} + dividend_yield_{t-1} / 100 / 252): price return plus the
+    published trailing dividend yield accrued daily. Not NSE's official TRI (which reinvests actual
+    dividends on ex-dates); typically within a few tenths of a percent a year of it (UNVERIFIED).
+    """
+    rows = []
+    for f in sorted(Path(cache_dir).glob("ind_*.csv")):
+        df = pd.read_csv(f)
+        df.columns = [c.strip() for c in df.columns]
+        hit = df[df["Index Name"].astype(str).str.strip().str.lower() == index.lower()]
+        if len(hit):
+            r = hit.iloc[0]
+            rows.append({"date": pd.to_datetime(str(r["Index Date"]), dayfirst=True),
+                         "close": float(r["Closing Index Value"]),
+                         "div_yield": pd.to_numeric(r.get("Div Yield"), errors="coerce")})
+    b = pd.DataFrame(rows).drop_duplicates("date").sort_values("date").set_index("date")
+    if b.empty:
+        return b
+    ret = b["close"].pct_change() + b["div_yield"].shift(1).fillna(0.0) / 100 / 252
+    b["tri"] = 1000.0 * (1 + ret.fillna(0.0)).cumprod()
+    return b
 
 
 def build_bars(cache_dir: str | Path, series: tuple[str, ...] = ("EQ",)) -> pd.DataFrame:

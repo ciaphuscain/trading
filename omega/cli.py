@@ -140,20 +140,35 @@ def cmd_fetch_nse(args):
     from .data.nse_archive import download_range
 
     print("Check NSE's terms of use before downloading. Rate limit:", args.min_interval, "s/request")
-    stats = download_range(args.start, args.end, args.cache, min_interval=args.min_interval)
+    stats = download_range(args.start, args.end, args.cache, min_interval=args.min_interval, kind=args.kind)
     print(json.dumps(stats, indent=2))
     return 0
 
 
 def cmd_build_bars(args):
+    from .data.corporate_actions import derive_actions
     from .data.nse_archive import build_bars
 
     bars = build_bars(args.cache)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    bars.to_csv(out / "bars.csv", index=False)
-    print(f"wrote {len(bars):,} bars for {bars.symbol.nunique():,} symbols to {out / 'bars.csv'}; "
-          "add actions.csv (splits/bonuses/dividends) before research - see docs/DATA_SOURCES.md")
+    cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
+    bars[cols].to_csv(out / "bars.csv", index=False)
+    print(f"wrote {len(bars):,} bars for {bars.symbol.nunique():,} symbols to {out / 'bars.csv'}")
+    if args.index_cache and Path(args.index_cache).exists():
+        from .data.nse_archive import build_benchmark
+
+        bm = build_benchmark(args.index_cache)
+        if len(bm):
+            bm["tri"].rename("close").to_csv(out / "benchmark.csv", index_label="date")
+            print(f"wrote approximate Nifty 50 TRI ({len(bm):,} days) to {out / 'benchmark.csv'}")
+    if "prev_close" in bars.columns:
+        acts, report = derive_actions(bars)
+        acts.to_csv(out / "actions.csv", index=False)
+        report.to_csv(out / "actions_derived_report.csv", index=False)
+        print(f"derived {len(acts):,} corporate actions from NSE's adjusted previous close -> {out / 'actions.csv'} "
+              f"({(acts.kind == 'split').sum()} splits/bonuses, {(acts.kind == 'dividend').sum()} cash-equivalent); "
+              f"{int(report.kind.isna().sum()) if len(report) else 0} adjustments not modelled (see actions_derived_report.csv)")
     return 0
 
 
@@ -232,11 +247,14 @@ def main(argv=None) -> int:
     p.add_argument("--end", default=str(pd.Timestamp.today().date()))
     p.add_argument("--cache", default="data_store/bhavcopy")
     p.add_argument("--min-interval", type=float, default=2.0)
+    p.add_argument("--kind", choices=["bhav", "index"], default="bhav",
+                   help="bhav = equity bhavcopies; index = daily index closes (for the Nifty 50 benchmark)")
     p.set_defaults(fn=cmd_fetch_nse)
 
     p = sub.add_parser("build-bars", help="convert cached bhavcopies to bars.csv")
     p.add_argument("--cache", default="data_store/bhavcopy")
     p.add_argument("--out", default="data_store/nse")
+    p.add_argument("--index-cache", default="data_store/indices", help="index files for benchmark.csv")
     p.set_defaults(fn=cmd_build_bars)
 
     p = sub.add_parser("parse-actions", help="convert an NSE corporate-actions CSV export to actions.csv")
