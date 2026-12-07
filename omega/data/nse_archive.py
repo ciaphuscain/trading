@@ -64,7 +64,7 @@ def default_fetch(url: str, timeout: float = 30.0, retries: int = 4, backoff: fl
 
 
 def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, min_interval: float = 2.0,
-                   sleep=time.sleep) -> dict:
+                   sleep=time.sleep, include_weekends: bool = True) -> dict:
     """Fetch every weekday's bhavcopy in [start, end] into ``cache_dir`` (skips cached days)."""
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
@@ -72,7 +72,10 @@ def download_range(start, end, cache_dir: str | Path, *, fetch=default_fetch, mi
     no_file = set(json.loads(hol_path.read_text())) if hol_path.exists() else set()
     stats = {"fetched": 0, "cached": 0, "no_file": 0, "requests": 0, "forbidden": 0}
     last = None
-    for d in pd.bdate_range(start, end):
+    # NSE holds occasional weekend sessions (Budget days, Muhurat trading). Missing one corrupts the next
+    # session's previous-close reference, so weekends are tried too; their 404s are cached like holidays.
+    days = pd.date_range(start, end) if include_weekends else pd.bdate_range(start, end)
+    for d in days:
         key = f"{d:%Y-%m-%d}"
         target = cache / f"bhav_{d:%Y%m%d}.csv.zip"
         if target.exists():

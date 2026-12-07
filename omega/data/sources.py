@@ -30,6 +30,7 @@ _BHAV_LEGACY = {
     "CLOSE": "close",
     "TOTTRDQTY": "volume",
 }
+_PREV_CLOSE = ("PREVCLOSE", "PrvsClsgPric")  # NSE's previous close, ADJUSTED for actions effective that day
 _BHAV_UDIFF = {
     "TradDt": "date",
     "TckrSymb": "symbol",
@@ -62,6 +63,9 @@ def read_bhavcopy(path: str | Path, series: tuple[str, ...] = ("EQ",)) -> pd.Dat
     else:
         raise ValueError(f"unrecognised bhavcopy layout in {path}: {list(df.columns)[:12]}")
     out = df[list(cmap)].rename(columns=cmap)
+    for c in _PREV_CLOSE:
+        if c in df.columns:
+            out["prev_close"] = pd.to_numeric(df[c], errors="coerce")
     if "ISIN" in df.columns:  # present in both layouts (UNVERIFIED for every historical year)
         out["isin"] = df["ISIN"].astype(str).str.strip().str.upper()
     out["series"] = out["series"].astype(str).str.strip()

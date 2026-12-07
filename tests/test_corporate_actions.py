@@ -53,3 +53,25 @@ def test_validation_flags_recorded_split_not_visible_in_prices():
     assert any(i.check == "split_not_visible" for i in rep.warnings)
     ok = [(100, 100, 100, 100, 1e5)] * 3 + [(50, 50, 50, 50, 2e5)] * 3
     assert not any(i.check == "split_not_visible" for i in validate(make_bars({"A": ok}, actions=acts)).issues)
+
+
+def test_derive_actions_from_nse_adjusted_previous_close():
+    from omega.data.corporate_actions import derive_actions
+
+    d = pd.bdate_range("2024-01-01", periods=4)
+    rows = [  # symbol, day, close, prev_close as NSE prints it
+        ("SPL", 0, 1000.0, 990.0), ("SPL", 1, 205.0, 200.0),      # FV split 10 -> 2 : 1000/200 = 5
+        ("BON", 0, 300.0, 300.0), ("BON", 1, 152.0, 150.0),       # bonus 1:1 : 300/150 = 2
+        ("DIV", 0, 500.0, 495.0), ("DIV", 1, 492.0, 488.0),       # Rs 12 dividend : 500 - 488
+        ("DEM", 0, 438.05, 430.0), ("DEM", 1, 180.0, 176.75),     # demerger: no clean ratio -> cash equivalent
+        ("GAP", 0, 100.0, 99.0), ("GAP", 2, 50.0, 50.0),          # missing session: never compared
+        ("SAME", 0, 10.0, 10.0), ("SAME", 1, 10.5, 10.0),         # no action
+    ]
+    bars = pd.DataFrame([{"date": d[k], "symbol": s, "close": c, "prev_close": p} for s, k, c, p in rows])
+    acts, rep = derive_actions(bars)
+    got = {(a.symbol, a.kind): a.value for a in acts.itertuples()}
+    assert got[("SPL", "split")] == 5.0 and got[("BON", "split")] == 2.0
+    assert got[("DIV", "dividend")] == pytest.approx(12.0)
+    assert got[("DEM", "dividend")] == pytest.approx(438.05 - 176.75)
+    assert "GAP" not in set(acts.symbol) and "SAME" not in set(acts.symbol)
+    assert (acts.ex_date == d[1]).all()

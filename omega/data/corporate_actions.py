@@ -75,3 +75,63 @@ def parse_nse_actions(path: str | Path, series: tuple[str, ...] = ("EQ",)) -> tu
         # Two rows for the same split (e.g. duplicated announcements) must not double-adjust.
         actions = actions.drop_duplicates().sort_values(["ex_date", "symbol"]).reset_index(drop=True)
     return actions, pd.DataFrame(bad, columns=["symbol", "ex_date", "purpose", "problem"])
+
+
+# ------------------------------------------------------------------ derived from bhavcopy
+def _simple_ratio(r: float, max_den: int = 10, max_num: int = 50, tol: float = 0.02) -> float | None:
+    """p/q close to r (within tol) with small integers, else None. 5.0 for a 10->2 face-value split."""
+    best = None
+    for q in range(1, max_den + 1):
+        p = round(r * q)
+        if 1 <= p <= max_num and p != q and abs(p / q / r - 1) <= tol:
+            if best is None or q < best[1]:
+                best = (p, q)
+    return None if best is None else best[0] / best[1]
+
+
+def derive_actions(bars: pd.DataFrame, *, split_min: float = 1.25, eps: float = 0.011) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Infer corporate actions from NSE's adjusted previous close (``prev_close`` in bhavcopies).
+
+    On an ex-date NSE sets prev_close = last close adjusted for the action, so
+    r = last_close / prev_close reveals it:
+      * r >= split_min and close to a simple ratio p/q  -> split, multiplier p/q (bonus 1:1 -> 2, FV 10->2 -> 5)
+      * r <= 1/split_min and close to 1/(simple ratio)  -> consolidation (multiplier < 1)
+      * otherwise last_close - prev_close > 0           -> cash-equivalent distribution, recorded as a
+        'dividend' of that amount: exact for dividends, an approximation for demergers/rights (the holder
+        is credited the value the exchange removed from the price instead of receiving new shares).
+    Only consecutive sessions of the same symbol are compared (a gap means prev_close refers to a bar we
+    do not have). Returns (actions, report) where report lists every inferred row with its evidence.
+    """
+    need = {"date", "symbol", "close", "prev_close"}
+    if not need <= set(bars.columns):
+        raise ValueError(f"bars need columns {sorted(need)}")
+    b = bars[list(need)].dropna().sort_values(["symbol", "date"]).copy()
+    cal = pd.Index(sorted(b["date"].unique()))
+    b["k"] = cal.get_indexer(b["date"])
+    b["last_close"] = b.groupby("symbol")["close"].shift(1)
+    b["last_k"] = b.groupby("symbol")["k"].shift(1)
+    b["last_date"] = b.groupby("symbol")["date"].shift(1)
+    # consecutive sessions only, and never across a hole in the downloaded history
+    b = b[(b["last_k"] == b["k"] - 1) & ((b["date"] - b["last_date"]).dt.days <= 5) & (b["prev_close"] > 0) & ((b["last_close"] - b["prev_close"]).abs() > eps)]
+    rows, report = [], []
+    for r in b.itertuples(index=False):
+        ratio = r.last_close / r.prev_close
+        kind, value, note = None, None, ""
+        # A true split/bonus makes prev_close = last_close / m up to price-tick rounding, so the match must
+        # be that tight; a demerger (e.g. ratio 2.478) is NOT a 5:2 split even though it is 1% away.
+        tick_ok = lambda m: abs(r.last_close / m - r.prev_close) <= max(0.06, 0.002 * r.prev_close)  # noqa: E731
+        if ratio >= split_min and (m := _simple_ratio(ratio)) and tick_ok(m):
+            kind, value = "split", m
+        elif ratio <= 1 / split_min and (m := _simple_ratio(1 / ratio)) and tick_ok(1 / m):
+            kind, value = "split", 1 / m
+        elif r.last_close > r.prev_close:
+            kind, value = "dividend", round(r.last_close - r.prev_close, 4)
+            note = "cash-equivalent (dividend; approximate if demerger/rights)" if ratio > 1.05 else "dividend"
+        else:
+            note = "prev_close above last close without a clean ratio: not modelled"
+        report.append({"symbol": r.symbol, "ex_date": r.date, "last_close": r.last_close,
+                       "prev_close": r.prev_close, "ratio": ratio, "kind": kind, "value": value, "note": note})
+        if kind:
+            rows.append({"symbol": r.symbol, "ex_date": r.date, "kind": kind, "value": value})
+    acts = pd.DataFrame(rows, columns=["symbol", "ex_date", "kind", "value"])
+    return acts.sort_values(["ex_date", "symbol"]).reset_index(drop=True), pd.DataFrame(report)

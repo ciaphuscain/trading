@@ -60,12 +60,13 @@ def test_bhavcopy_downloader_caches_rate_limits_and_records_holidays(tmp_path):
                            "TtlTradgVol": [10, 20]})
         return _zip_csv(df, "bhav.csv")
 
-    s1 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, min_interval=1.0,
+    s1 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, min_interval=1.0, include_weekends=False,
                         sleep=sleeps.append)
     assert s1 == {"fetched": 2, "cached": 0, "no_file": 1, "requests": 5, "forbidden": 0}
     assert sleeps and all(0 < w <= 1.0 for w in sleeps)  # rate limiter engaged between requests
     n = len(calls)
-    s2 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, sleep=sleeps.append)
+    s2 = download_range("2025-01-01", "2025-01-03", tmp_path, fetch=fake_fetch, sleep=sleeps.append,
+                        include_weekends=False)
     assert len(calls) == n and s2["cached"] == 2 and s2["no_file"] == 1  # nothing re-requested
     bars = build_bars(tmp_path)
     assert bars.symbol.tolist() == ["ABC", "ABC"] and bars.date.nunique() == 2
